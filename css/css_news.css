@@ -90,8 +90,8 @@
   
   
   .news-list {
-    list-style: none;
-    padding: 0;
+    list-style: disc;
+    padding: 0 0 0 1.2em;
     margin: 0;
   }
 
