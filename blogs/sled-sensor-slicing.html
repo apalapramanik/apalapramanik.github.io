@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Sensor Slicing: per-sensor, MAC-level radio isolation within a single user equipment, and the SLED end-to-end pipeline from field sensors to edge, campus and leadership computing facility GPUs.">
+    <title>SLED: Sensor Slicing from Edge to Datacenter | Apala Pramanik</title>
+    <script>
+  (function () {
+    try {
+      if (!localStorage.getItem("theme_v")) { localStorage.removeItem("theme"); localStorage.setItem("theme_v", "2"); }
+      var t = localStorage.getItem("theme");
+      if (t === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    } catch (e) {}
+  })();
+</script>
+    <link rel="stylesheet" type="text/css" href="../css/css_theme.css">
+    <link rel="stylesheet" type="text/css" href="../css/css_home.css">
+    <link rel="stylesheet" type="text/css" href="../css/css_navbar.css">
+    <link rel="stylesheet" type="text/css" href="../css/css_blogpost.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&display=swap">
+    <style>
+        .blogpost-body p, .blogpost-body li { text-align: justify; }
+    </style>
+</head>
+<body>
+    <div id="initials">ap.</div>
+
+    <div class="navbar">
+        <a href="../index.html#content_home">Home</a>
+        <a href="../index.html#publications">Publications</a>
+        <a href="../index.html#projects">Projects</a>
+        <a href="../index.html#blogs">Blogs</a>
+        <a href="../index.html#hobbies">Hobbies</a>
+        <a href="../index.html#news">News</a>
+        <a href="../index.html#contact">Contact</a>
+        <a href="../APALA_RESUME.pdf">CV</a>
+    </div>
+
+    <div class="blogpost-wrapper">
+        <a href="../index.html#blogs" class="blogpost-back"><i class="fas fa-arrow-left"></i> Back to Blogs</a>
+
+        <div class="blogpost-tag">5G &amp; O-RAN</div>
+        <h1 class="blogpost-title">SLED: Sensor Slicing from Edge to Datacenter</h1>
+        <p class="blogpost-meta">By Apala Pramanik &nbsp;·&nbsp; Subedi, Biswas, Pramanik et al., IEEE AIoT 2026</p>
+
+        <hr class="blogpost-divider">
+
+        <div class="blogpost-body">
+
+            <h2>The Problem</h2>
+            <p>A single platform, such as a field robot, a vehicle or a piece of scientific equipment, can carry several sensors with very different requirements: image streams, low-rate telemetry and bulk data. In current wireless systems, radio resources are allocated per user equipment (UE). All sensors on that UE share one network slice and therefore one pool of radio resources.</p>
+            <p>The consequence is contention. A long-lived bulk transfer can starve latency-critical telemetry that shares the same UE, and that directly degrades the high performance computing (HPC) inference workload consuming the telemetry.</p>
+            <p>The uplink is the harder direction. The base station (gNB) grants uplink resources to the UE, and the UE then divides the grant among its logical channels using logical channel prioritization (LCP). LCP is priority-based. It does not enforce weighted-proportional capacity guarantees across multiple streams, so a high-priority backlogged stream can consume the whole grant.</p>
+
+            <h2>The Idea: Sensor Slicing</h2>
+            <p>In our paper, <em>SLED: Sensor SLicing from Edge to Datacenter</em>, we introduce <strong>Sensor Slicing</strong>. Each sensor stream gets its own slice identity and its own radio budget, even when several sensors share one UE. Isolation is enforced at the medium access control (MAC) layer, in both the uplink (UL) and the downlink (DL).</p>
+            <p>The pipeline in Fig. 1 follows each sensor from the device, through its own radio slice and its own User Plane Function (UPF) in the core, to its own compute destination.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig1-pipeline.png" alt="Block diagram of the field-to-HPC pipeline. Sensors A, B and C on an IoT device map to Slice 1, 2 and 3 with dedicated PRBs in the radio access network, then to UPF 1, 2 and 3 in the 6G core, then to an edge GPU, a cloud destination and an HPC destination." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 1 (paper Fig. 1): the field-to-HPC pipeline. Each sensor has its own slice, UPF and compute destination.</figcaption>
+            </figure>
+
+            <h2>How It Works in the RAN</h2>
+            <p>The gNB is split into a Distributed Unit (DU) and a Centralized Unit (CU), a split defined by 3GPP and followed by the O-RAN architecture. The DU hosts the PHY, MAC and RLC layers, including the MAC scheduler where SLED makes its per-slot decisions.</p>
+            <p>Each sensor is given its own Radio Link Control (RLC) buffer and its own Logical Channel ID (LCID) during the initial attach procedure. The LCID in the MAC maps each slice to its data buffer. Within one slot, all Physical Resource Blocks (PRBs) that the gNB scheduler has granted to the UE are given to a single sensor. The modified MAC scheduler decides which one.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig2-slot-allocation.png" alt="Diagram of the modified MAC layers on the UE and gNB with three sensors A, B and C, and two slot timelines. The downlink timeline shows credit bars above a sequence of slots. The uplink timeline shows A for six slots, B for three slots and C for one slot." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 2 (paper Fig. 2): credit-based DL slot allocation (top) and deterministic UL slot ownership (bottom). The DL row is an illustration in the paper; the sequence derived in the text below uses the stated tie-break.</figcaption>
+            </figure>
+
+            <h3>Downlink: Credit-Based Weighted Allocation</h3>
+            <p>In each DL slot, the gNB scheduler first allocates PRBs among UEs. A credit-based weighted algorithm then decides which sensor within each UE owns the slot.</p>
+            <ol>
+                <li>Every sensor starts with a credit of zero.</li>
+                <li>In each slot, the configured ratio of each sensor is added to its credit, but only for sensors that have data to send. Sensors with no data are skipped and their credit does not grow.</li>
+                <li>The slot goes to the sensor with the highest credit.</li>
+                <li>The sum of all sensor ratios is subtracted from the credit of that sensor.</li>
+            </ol>
+            <p>The effect is that each sensor&#8217;s slots are spread evenly over time instead of being grouped into consecutive blocks, which reduces scheduling delay while respecting the configured allocation.</p>
+            <p>Worked example with ratios 6/3/1 for sensors A, B and C (sum 10). For this illustration we break ties in the order A, then B, then C. The resulting slot sequence is:</p>
+            <pre>A B A A B A C A B A</pre>
+            <p>A receives 6 of the 10 slots, B receives 3 and C receives 1, and C&#8217;s single slot appears in the middle of the cycle rather than at the end.</p>
+
+            <h3>Uplink: Deterministic Slot Ownership</h3>
+            <p>In each UL slot, the gNB scheduler first allocates PRBs among UEs. A repeating cycle then determines which sensor within each UE owns the slot.</p>
+            <p>The slice ratio of every sensor is divided by the greatest common divisor (GCD) of all ratios, and each sensor is assigned that many consecutive UL slots in the cycle. A 60/30/10 ratio for sensors A, B and C reduces to 6/3/1, which gives a 10-slot cycle: 6 slots for A, 3 for B and 1 for C.</p>
+            <p>Because the cycle is deterministic, the gNB and the UE can map slots to sensors independently, with no per-slot signaling. The gNB conveys the slice identifier, slice ratio and LCID mapping of each sensor to the UE once, using a custom <strong>Slice Hint</strong> MAC Control Element. The UE MAC is modified so that it sends each sensor&#8217;s data only in the UL slots the gNB assigned to that sensor.</p>
+
+            <h2>Why a Per-Slot PRB Cap Wastes Resources</h2>
+            <p>The closest prior work is ORANSlice, which we reviewed in <a href="oranslice-review.html">an earlier post</a>. It supports at most two slices per UE, only in the downlink. At the MAC level it allocates one slice per slot and limits the PRBs of that slice within the slot to a pre-determined ratio. The remaining PRBs in that slot stay unused.</p>
+            <p>With a 70/30 split, the first slice therefore receives roughly 35% of the PRBs and the second roughly 15%, because slots alternate between the slices and each slice is capped within its slot. In our two-slice DL experiment, the 70% slice received only about half of its allocated radio resources.</p>
+            <p>In Sensor Slicing, the slot owner receives all of the PRBs granted to the UE in that slot. The ratio is realized over time through slot ownership, not through a per-slot cap, so no PRBs are left idle.</p>
+
+            <h2>End to End: Core, Tunnels and Compute Placement</h2>
+            <ul>
+                <li><strong>UE:</strong> each sensor is isolated with a container and a Linux network namespace, with its traffic bound to a separate virtual network interface that has a core-assigned IP address.</li>
+                <li><strong>PDU session:</strong> the UE requests a separate Protocol Data Unit (PDU) session for each sensor. Each PDU session is linked to a slice identified by its Single Network Slice Selection Assistance Information (S-NSSAI).</li>
+                <li><strong>RAN:</strong> each PDU session is carried over its own data radio bearer (DRB), which separates each sensor&#8217;s traffic over the air.</li>
+                <li><strong>Core:</strong> each sensor slice is served by its own UPF. In the implementation this is a configuration change in the Open5GS core.</li>
+                <li><strong>Tunnel:</strong> each UPF forwards its traffic to the assigned inference tier through an authenticated SSH tunnel over TCP.</li>
+                <li><strong>GPU path:</strong> DAQIRI sits between the 5G core and the assigned GPU. It reassembles datagrams into frames in pinned host CPU memory and transfers completed frames to the GPU, which reduces the CPU overhead of per-datagram system calls.</li>
+            </ul>
+            <p>The compute tier can be an edge GPU, a university HPC cluster or a Leadership Computing Facility (LCF). Choosing the tier is a per-slice configuration, not a radio or application change, so radio behavior is the same across tiers.</p>
+            <p>One implementation detail is worth noting. When a UE requests several PDU sessions at once, the PDU Session Establishment Accept messages can arrive out of order, and the legacy OpenAirInterface (OAI) UE rejected the late ones. We changed the non-access stratum (NAS) layer of the UE to accept them in any order.</p>
+
+            <h2>Evaluation Setup</h2>
+            <p>The over-the-air (OTA) testbed has a gNB and a UE, each with a USRP X300, placed 2 m apart in band n48 (3.6 GHz) with 40 MHz bandwidth, 30 kHz subcarrier spacing, 106 resource blocks and a DDDDDSUUUU TDD pattern (5 DL, 4 UL). It is built on modified OAI RAN and UE software and the Open5GS core. Scaling and baseline comparisons use the OAI RF simulator, which removes channel loss. Each experiment is repeated over 50 trials.</p>
+            <p>The three compute tiers are an edge device at the base station (NVIDIA A2000 GPU), a campus HPC cluster (NVIDIA V100 GPU) and the NERSC Perlmutter system as the LCF (NVIDIA A100 GPUs).</p>
+
+            <h2>Results</h2>
+            <h3>Allocation Policy</h3>
+            <p>We vary the minimum PRB ratio between eMBB-VA (enhanced mobile broadband video analytics) and eMBB-BT (bulk transfer) from 80/10/10 to 10/80/10, with URLLC-RT (ultra-reliable low-latency robot telemetry) fixed at 10%. A 10% share gives a transmission opportunity every 10 ms with the 5 DL/4 UL pattern, which with roughly 15 ms of RAN latency and server-side processing gives 28 to 29 ms end-to-end, within the 30 ms requirement of 3GPP 5QI 84. This is the minimum allocation under our scheduling policy.</p>
+            <p>In the UL, throughput tracks the PRB allocation: eMBB-VA falls by 36.49 Mbps from 80% to 10% while eMBB-BT rises by 36.67 Mbps. URLLC-RT holds a constant rate. In the DL, the ordering is preserved at lower throughput. The minimum ratio is a guarantee, not a cap, so unused eMBB-VA PRBs are redistributed to eMBB-BT.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig6-throughput-vs-allocation.png" alt="Two line charts of per-slice throughput in Mbps versus slice ratio from 80/10/10 to 10/80/10 for eMBB-VA, eMBB-BT and URLLC-RT. The left chart is uplink and the right is downlink, with dashed target lines." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 3 (paper Fig. 6): per-slice OTA uplink (left) and downlink (right) throughput with 95% confidence intervals.</figcaption>
+            </figure>
+
+            <h3>Scaling the Number of Slices</h3>
+            <p>With one UE configured with three, five and seven concurrent slices, and a saturating UDP stream on each slice, the measured throughput of each slice is on average within 0.9% of the expected value for the OAI gNB and within 1.4% for the OCUDU gNB. The theoretical cell capacity used as reference is 88.0 Mb/s in the UL and 114.2 Mb/s in the DL.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig7-scaling.png" alt="Grouped horizontal bar charts of per-slice uplink and downlink throughput in Mb/s for OCUDU and OAI, for UEs with 3, 5 and 7 sensor slices, with dashed theoretical limits." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 4 (paper Fig. 7): per-slice allocation and achieved UL/DL throughput for a UE with N = 3, 5 and 7 sensor slices on the OAI and OCUDU gNBs.</figcaption>
+            </figure>
+
+            <h3>Comparison with Network Slicing and ORANSlice</h3>
+            <p>In the two-slice DL test, eMBB-VA streams at a constant 52 frames/s while eMBB-BT load grows from 0 to 60 Mbps, with a 70/30 split.</p>
+            <ul>
+                <li><strong>Sensor Slicing:</strong> eMBB-VA latency stays between 3.5 and 5.5 ms and 100% of frames are delivered.</li>
+                <li><strong>Network slicing</strong> (one slice per UE): latency rises from 3.5 to 4.7 ms to 223 ms at 50 Mbps and 1.93 s at 60 Mbps, because the MAC scheduler cannot prioritize eMBB-VA over eMBB-BT within one slice.</li>
+                <li><strong>ORANSlice:</strong> latency rises from 3 ms at no eMBB-BT load to 733 ms at 10 Mbps and 2.46 s after 20 Mbps, and only 46% to 48% of frames are delivered.</li>
+            </ul>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig8-two-slice-dl.png" alt="Two stacked charts versus eMBB-BT offered load from 0 to 60 Mb/s. Panel (a) shows eMBB-VA frame latency in milliseconds on a log scale for network slicing, sensor slicing and ORANSlice. Panel (b) shows the percentage of eMBB-VA frames delivered." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 5 (paper Fig. 8): two-slice downlink latency and delivery ratio for Sensor Slicing, network slicing and ORANSlice (DL, 70/30, 52 frames/s).</figcaption>
+            </figure>
+
+            <p>We also ran a five-sensor scenario over two UEs, comparing Sensor Slicing with network slicing (ORANSlice is excluded because it supports at most two slices per UE and has no UL isolation). When all sensors share one network slice, bulk load fills the buffer. In the homogeneous case, the latency of the other workloads rises from about 2.3 ms to about 71 ms under network slicing. In the heterogeneous case, where eMBB-VA and eMBB-LD (LiDAR) share a slice with eMBB-BT, latency rises from 2.4 ms to 5.6 s, an increase of more than 2,300-fold. With Sensor Slicing, each sensor type has its own slice and latency and throughput stay stable.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig9-multi-sensor-latency.png" alt="Grid of latency plots on a log scale versus eMBB-BT load from 0 to 60 Mb/s, for eMBB-VA, eMBB-LD, mMTC-MSG and URLLC-RT, in homogeneous and heterogeneous UE setups. Network slicing curves rise to seconds while sensor slicing curves stay near tens of milliseconds or below." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 6 (paper Fig. 9): latency of each application under network slicing (NS) and sensor slicing (SL) as the eMBB-BT load increases, for DL and UL.</figcaption>
+            </figure>
+
+            <h3>Compute Placement</h3>
+            <p>We coupled the eMBB-VA stream to each compute tier in turn, under a 60/30/10 allocation for eMBB-VA, eMBB-BT and URLLC-RT. The RAN user-plane round-trip time stays between 28 and 29 ms in all cases. Application-level latency changes with the trade-off between GPU inference time and the network path to the tier.</p>
+            <ul>
+                <li><strong>Edge:</strong> lowest network latency but highest inference latency (25.5 ms per frame). End-to-end latency 53.5 ms, 67 frames/s.</li>
+                <li><strong>Campus:</strong> inference 8.4 ms, network 4.2 ms. End-to-end latency 41.6 ms, 90 frames/s, the highest frame rate.</li>
+                <li><strong>LCF:</strong> inference 7.5 ms, network 59.7 ms. End-to-end latency 96.2 ms, 89 frames/s.</li>
+            </ul>
+            <p>URLLC-RT keeps its full 400 kbps allocation at a constant 28 to 29 ms p95 round-trip time in every configuration. The paper also reports a cross-layer effect on the Edge GPU: when eMBB-VA underuses its guaranteed slots, they are reallocated to eMBB-BT, whose throughput is 13% higher at Edge than at Campus.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig10-compute-placement.png" alt="Three bar chart panels for Edge, Campus and LCF compute placement. Panel (a) shows stacked end-to-end latency of 53.5, 41.6 and 96.2 ms split into RAN round-trip time, network and GPU inference. Panel (b) shows frame rates of 67, 90 and 89. Panel (c) shows UL and DL throughput in Mbps." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 7 (paper Fig. 10): compute placement impact on eMBB-VA latency, frame rate and throughput.</figcaption>
+            </figure>
+
+            <h3>HPC-Grade Workloads</h3>
+            <p>With a 40/50/10 allocation, two real workloads run to different endpoints at the same time (paper Table IV):</p>
+            <table style="border-collapse:collapse;margin:1em auto;">
+                <thead>
+                    <tr><th style="text-align:left;padding:4px 12px;">Slice</th><th style="text-align:left;padding:4px 12px;">Compute</th><th style="text-align:left;padding:4px 12px;">Required</th><th style="text-align:left;padding:4px 12px;">Measured</th><th style="text-align:left;padding:4px 12px;">Delivered</th><th style="text-align:left;padding:4px 12px;">UL (Mbps)</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td style="padding:4px 12px;">eMBB-CL (continual learning)</td><td style="padding:4px 12px;">Campus HPC</td><td style="padding:4px 12px;">60 fps</td><td style="padding:4px 12px;">60.3 fps</td><td style="padding:4px 12px;">99.9%</td><td style="padding:4px 12px;">18.1</td></tr>
+                    <tr><td style="padding:4px 12px;">eMBB-IQ (raw IQ streaming)</td><td style="padding:4px 12px;">LCF</td><td style="padding:4px 12px;">0% loss</td><td style="padding:4px 12px;">0% loss</td><td style="padding:4px 12px;">100%</td><td style="padding:4px 12px;">25.6</td></tr>
+                    <tr><td style="padding:4px 12px;">URLLC-RT</td><td style="padding:4px 12px;">Edge</td><td style="padding:4px 12px;">&le; 30 ms</td><td style="padding:4px 12px;">29 ms</td><td style="padding:4px 12px;">100%</td><td style="padding:4px 12px;">0.4</td></tr>
+                </tbody>
+            </table>
+
+            <h2>Agentic Development of the Scheduler</h2>
+            <p>We implemented Sensor Slicing in two open-source packages, OpenAirInterface (OAI) and OCUDU, using an off-the-shelf agentic coding workflow with Claude Opus (versions 4.5 to 5) and Fable 5.1 models (Fig. 8). A human orchestrator directs the work and runs the OTA validation. The agent runs a modify, build and simulate loop on HPC machines, with versioned git commits, dated progress and failure logs, and containerized builds.</p>
+
+            <figure style="margin:1.5em 0;text-align:center;">
+                <img src="../figures/sled/fig3-agentic-harness.png" alt="Diagram of the agentic development harness. A researcher connects by ssh to an HPC node running a loop of direct, plan, modify, build, simulation test and review. Code is pushed to GitLab and containers to a Docker registry, then pulled to a live testbed with two machines running an SDR gNB and an SDR nrUE over the air." style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy">
+                <figcaption style="font-size:0.9em;margin-top:0.6em;">Fig. 8 (paper Fig. 3): agentic RAN development harness with the automated modify-build-simulate loop on HPC and human-orchestrated OTA validation on a live 5G/6G RAN testbed.</figcaption>
+            </figure>
+
+            <table style="border-collapse:collapse;margin:1em auto;">
+                <thead>
+                    <tr><th style="text-align:left;padding:4px 12px;"></th><th style="text-align:left;padding:4px 12px;">OAI</th><th style="text-align:left;padding:4px 12px;">OCUDU</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td style="padding:4px 12px;">Development time</td><td style="padding:4px 12px;">6.5 weeks</td><td style="padding:4px 12px;">2 h 40 min</td></tr>
+                    <tr><td style="padding:4px 12px;">Human prompts</td><td style="padding:4px 12px;">913</td><td style="padding:4px 12px;">4</td></tr>
+                    <tr><td style="padding:4px 12px;">Tokens</td><td style="padding:4px 12px;">1.43B</td><td style="padding:4px 12px;">0.64B</td></tr>
+                </tbody>
+            </table>
+            <p>The paper reports 400 times less time and 228-fold fewer human prompts for OCUDU, with less than half the tokens. Debugging accounted for 70.1% of the tokens for OAI and 7.7% for OCUDU.</p>
+            <p>This comparison needs one caveat. The OCUDU implementation started from a validated reference: the modified OAI source code, and the OAI development logs that recorded which approaches had failed. The speed-up is therefore the effect of having a validated reference implementation, not of the agent building the feature from scratch twice. In the OAI work, the first DL slice enforcement was verified about 5.5 hours in, and the agent produced 122 commits across 29 files. The OCUDU work used a coordinator agent that distributed tasks to parallel sub-agents, with a separate reviewer agent.</p>
+
+            <h2>Takeaways</h2>
+            <ul>
+                <li>Per-UE slicing cannot isolate sensors that share a UE. Isolation has to be enforced at the MAC layer, per sensor, in both directions.</li>
+                <li>Credit-based allocation in the DL and deterministic slot ownership in the UL give each sensor its configured share without per-slot signaling in the UL and without leaving PRBs idle.</li>
+                <li>Carrying the slice identity through a dedicated PDU session, DRB and UPF makes compute placement a per-slice configuration choice.</li>
+            </ul>
+
+            <hr class="blogpost-divider">
+
+            <h2>Paper and Code</h2>
+            <p>Subedi, Alan, Avhishek Biswas, Apala Pramanik, Amlan Balabantaray, Mikhail Titov, Santosh Pitla, Ozgur Kilic, and Mehmet C. Vuran. &#8220;SLED: Sensor SLicing from Edge to Datacenter.&#8221; 2026 IEEE Annual Congress on Artificial Intelligence of Things (AIoT). arXiv:2611.21937.</p>
+            <ul>
+                <li>Paper: <a href="https://arxiv.org/abs/2611.21937" target="_blank" rel="noopener">https://arxiv.org/abs/2611.21937</a></li>
+                <li>Code and evaluation datasets: <a href="https://github.com/UNL-CPN-Lab/SLED" target="_blank" rel="noopener">https://github.com/UNL-CPN-Lab/SLED</a></li>
+            </ul>
+        </div>
+
+        <hr class="blogpost-divider">
+    </div>
+</body>
+</html>
